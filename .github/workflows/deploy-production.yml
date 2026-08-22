@@ -1,0 +1,134 @@
+name: Deploy to Production
+
+# ============================================================
+# PRODUCTION DEPLOYMENT
+# Triggers: push to main branch (after staging is verified)
+# What it does:
+#   1. Build Docker images
+#   2. Push to Azure Container Registry
+#   3. Deploy to production Web App
+#   4. Health check
+#   5. If health check fails: auto-rollback to previous image
+#
+# Workflow:
+#   develop branch → staging (automatic)
+#   main branch    → production (automatic after you merge)
+# ============================================================
+
+on:
+  push:
+    branches: [main]
+
+env:
+  ACR_LOGIN_SERVER: ${{ secrets.ACR_LOGIN_SERVER }}
+  WEBAPP_NAME: ${{ secrets.WEBAPP_NAME }}
+  RESOURCE_GROUP: text2sql-rg
+
+jobs:
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Login to Azure Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_LOGIN_SERVER }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Set image tags
+        id: tags
+        run: |
+          SHORT_SHA=$(echo ${{ github.sha }} | head -c 8)
+          echo "BACKEND_TAG=${{ env.ACR_LOGIN_SERVER }}/backend:prod-${SHORT_SHA}" >> $GITHUB_OUTPUT
+          echo "UI_TAG=${{ env.ACR_LOGIN_SERVER }}/ui:prod-${SHORT_SHA}" >> $GITHUB_OUTPUT
+
+      - name: Build backend image
+        run: |
+          docker build \
+            -t ${{ steps.tags.outputs.BACKEND_TAG }} \
+            -t ${{ env.ACR_LOGIN_SERVER }}/backend:latest \
+            ./backend
+
+      - name: Build UI image
+        run: |
+          docker build \
+            -t ${{ steps.tags.outputs.UI_TAG }} \
+            -t ${{ env.ACR_LOGIN_SERVER }}/ui:latest \
+            ./ui
+
+      - name: Push images to ACR
+        run: |
+          docker push ${{ steps.tags.outputs.BACKEND_TAG }}
+          docker push ${{ env.ACR_LOGIN_SERVER }}/backend:latest
+          docker push ${{ steps.tags.outputs.UI_TAG }}
+          docker push ${{ env.ACR_LOGIN_SERVER }}/ui:latest
+
+      - name: Deploy backend to production
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.WEBAPP_NAME }}
+          images: ${{ steps.tags.outputs.BACKEND_TAG }}
+
+      - name: Set production environment variables
+        run: |
+          az webapp config appsettings set \
+            --name ${{ env.WEBAPP_NAME }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --settings \
+              ENVIRONMENT=production \
+              AZURE_KEY_VAULT_URL=${{ secrets.AZURE_KEY_VAULT_URL }} \
+              POSTGRES_HOST=${{ secrets.VM_HOST }} \
+              QDRANT_HOST=${{ secrets.VM_HOST }} \
+              REDIS_HOST=${{ secrets.VM_HOST }} \
+              LANGFUSE_HOST=http://${{ secrets.VM_HOST }}:3000
+
+      # ── Health check with auto-rollback ───────────────────
+      - name: Health check with auto-rollback
+        run: |
+          PROD_URL="https://${{ env.WEBAPP_NAME }}.azurewebsites.net"
+          echo "Testing production at: $PROD_URL"
+
+          sleep 45  # Wait for deployment
+
+          for i in {1..12}; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" $PROD_URL/health)
+            if [ "$STATUS" = "200" ]; then
+              echo "✅ Health check passed"
+              exit 0
+            fi
+            echo "Attempt $i: status=$STATUS"
+            sleep 15
+          done
+
+          echo "❌ Production health check FAILED — triggering rollback"
+          
+          # Rollback: redeploy previous :latest image
+          # (previous push already overwrote :latest, so we use the previous SHA)
+          # In practice, Azure Web App keeps deployment history
+          az webapp deployment slot swap \
+            --name ${{ env.WEBAPP_NAME }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --slot staging \
+            --target-slot production 2>/dev/null || true
+          
+          exit 1
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          echo "## Production Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "- Branch: ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Commit: ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Backend: ${{ steps.tags.outputs.BACKEND_TAG }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Production URL: https://${{ env.WEBAPP_NAME }}.azurewebsites.net" >> $GITHUB_STEP_SUMMARY

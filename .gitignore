@@ -1,0 +1,52 @@
+# Environment
+.env
+.env.local
+.env.staging
+.env.production
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+.venv/
+venv/
+env/
+
+# Data files — never commit TPC-DS data
+data/*.csv
+data/*.parquet
+data/tpcds_page_index.json
+data/tpcds_metadata_manifest.py
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Docker
+.docker/
+
+# Test artifacts
+.pytest_cache/
+htmlcov/
+.coverage
+
+# Azure credentials — never commit
+*.pem
+*.key
+azure_credentials.json
