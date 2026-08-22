@@ -585,6 +585,7 @@ async def run_pipeline(
                         sr["row_count"] = 0
 
                     if sr.get("error"):
+                        sr["error"] = _friendly_pipeline_error(sr["error"])
                         sr_error = sr["error"]
 
                     total_validated_rows += sr.get(
@@ -657,6 +658,8 @@ async def run_pipeline(
         # PHASE 6: Answer Text
         # ======================================================
 
+        is_real_failure = False
+
         if sub_results_for_ui:
 
             successful_results = sum(
@@ -674,12 +677,33 @@ async def run_pipeline(
 
         else:
 
-            answer_text = _build_answer_text(
-                resolved_question,
-                final_sql,
-                final_rows,
-                final_row_count
+            final_error = final_result.get("error") or ""
+
+            # "No results" means the query ran fine and legitimately
+            # found nothing — that's a normal success, not a failure.
+            # Any other non-empty error (security block, SQL syntax
+            # error, undefined table/column, exhausted repairs, etc.)
+            # means the pipeline actually failed and was previously
+            # being silently reported as "success" with 0 rows.
+            is_real_failure = (
+                final_row_count == 0
+                and bool(final_error)
+                and final_error != "No results"
             )
+
+            if is_real_failure:
+                answer_text = _friendly_pipeline_error(final_error)
+                logger.warning(
+                    f"Pipeline failure surfaced to user: "
+                    f"turn={turn_id} raw_error={final_error!r}"
+                )
+            else:
+                answer_text = _build_answer_text(
+                    resolved_question,
+                    final_sql,
+                    final_rows,
+                    final_row_count
+                )
 
         # ======================================================
         # Build API Response
@@ -712,7 +736,7 @@ async def run_pipeline(
                 )
 
         response = {
-            "status": "success",
+            "status": "error" if is_real_failure else "success",
 
             "session_id": session_id,
             "turn_id": turn_id,
@@ -754,6 +778,13 @@ async def run_pipeline(
 
             "total_latency_ms":
                 total_latency_ms,
+
+            # Populated only when the pipeline genuinely failed
+            # (see is_real_failure above) so the UI's existing
+            # error-rendering path picks it up.
+            "error_message": answer_text if is_real_failure else None,
+
+            "error_phase": "sql_execution" if is_real_failure else None,
 
             # CRITICAL:
             # Separate result tables are preserved here.
@@ -830,6 +861,49 @@ async def run_pipeline(
         )
 
         return response
+
+
+def _friendly_pipeline_error(raw_error: str) -> str:
+    """
+    Translate an internal pipeline/DB error string into a message
+    that is safe and clear to show directly to end users.
+
+    Internal error strings (SQL syntax errors, undefined table/column
+    names, security-check rejections, DB driver exceptions) can leak
+    schema details or look like a crash to a non-technical user.
+    This maps known error shapes to plain-language explanations and
+    always falls back to a generic message rather than ever passing
+    a raw internal string through to the UI.
+    """
+    error = (raw_error or "").strip()
+    lowered = error.lower()
+
+    if "security check failed" in lowered:
+        return "I couldn't safely generate a query for that question. Please try rephrasing it."
+    if error.startswith("SYNTAX_ERROR"):
+        return "I generated an invalid query for that question. Please try rephrasing it."
+    if error.startswith("UNDEFINED_TABLE") or error.startswith("UNDEFINED_COLUMN"):
+        return "I referenced data that isn't available for that question. Please try rephrasing it."
+    if error.startswith("CONNECTION_LIMIT"):
+        return "The database is temporarily overloaded. Please try again in a moment."
+    if error.startswith("EXECUTION_ERROR"):
+        return "The database couldn't run the generated query. Please try rephrasing your question."
+    if "schema retrieval failed" in lowered:
+        return "I couldn't determine which data to use for that question. Please try again."
+    if "sql generation returned empty result" in lowered:
+        return "I wasn't able to generate a query for that question. Please try rephrasing it."
+    if "logic flaw" in lowered:
+        return (
+            "I generated a query but wasn't confident it correctly answers "
+            "your question. Please try rephrasing it or being more specific."
+        )
+    if "max attempts exceeded" in lowered:
+        return (
+            "I wasn't able to produce a working query for that question "
+            "after several attempts. Please try rephrasing it."
+        )
+
+    return "Something went wrong while processing your question. Please try again or rephrase it."
 
 
 def _build_answer_text(

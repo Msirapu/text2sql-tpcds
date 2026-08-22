@@ -68,6 +68,37 @@ def init_session():
 
 
 # ── API CALL ─────────────────────────────────────────────────
+def _friendly_http_error(status_code: int, payload) -> str:
+    """
+    Turn a non-2xx backend response into a plain-language message.
+    Prefers the backend's own crafted error text when present
+    (e.g. the rate limiter's message, or our error_message field)
+    over a generic status-code explanation — never surfaces raw
+    requests/HTTP exception text to the user.
+    """
+    if isinstance(payload, dict):
+        validation_errors = payload.get("validation_errors")
+        if validation_errors:
+            fields = ", ".join(
+                str(v.get("field", "")) for v in validation_errors if isinstance(v, dict)
+            )
+            return f"Your question wasn't valid ({fields}). Please rephrase and try again."
+
+        msg = payload.get("error_message")
+        if msg:
+            return msg
+
+    if status_code == 429:
+        return "You're sending requests too quickly. Please wait a moment and try again."
+    if status_code == 422:
+        return "That question couldn't be processed. Please rephrase and try again."
+    if status_code >= 500:
+        return "The backend ran into an internal error. Please try again in a moment."
+    if status_code == 404:
+        return "The requested resource wasn't found."
+    return f"The backend returned an unexpected error (HTTP {status_code}). Please try again."
+
+
 def call_backend(question: str, session_id: str) -> dict:
     try:
         response = requests.post(
@@ -79,29 +110,45 @@ def call_backend(question: str, session_id: str) -> dict:
             },
             timeout=600  # 10 minutes — allows for rate limit retry waits
         )
-        response.raise_for_status()
-        return response.json()
     except requests.exceptions.Timeout:
         return {
             "status": "error",
-            "error_message": "Request timed out. Please try again.",
+            "error_message": "The request took too long and timed out. Please try again.",
             "rows": [], "row_count": 0, "sql": None,
             "total_latency_ms": 600000
         }
     except requests.exceptions.ConnectionError:
         return {
             "status": "error",
-            "error_message": f"Cannot connect to backend at {BACKEND_URL}. Is it running?",
+            "error_message": f"Can't reach the backend at {BACKEND_URL}. Please check it's running and try again.",
             "rows": [], "row_count": 0, "sql": None,
             "total_latency_ms": 0
         }
-    except Exception as e:
+    except requests.exceptions.RequestException:
         return {
             "status": "error",
-            "error_message": f"Unexpected error: {str(e)}",
+            "error_message": "Something went wrong while contacting the backend. Please try again.",
             "rows": [], "row_count": 0, "sql": None,
             "total_latency_ms": 0
         }
+
+    # The backend always returns structured JSON, on success and on
+    # error alike (see main.py's exception handlers) — parse it first
+    # regardless of status code so we can surface its own message.
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    if response.status_code == 200 and isinstance(payload, dict):
+        return payload
+
+    return {
+        "status": "error",
+        "error_message": _friendly_http_error(response.status_code, payload),
+        "rows": [], "row_count": 0, "sql": None,
+        "total_latency_ms": 0
+    }
 
 
 # ── RENDER HELPERS ────────────────────────────────────────────

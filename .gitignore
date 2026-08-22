@@ -26,6 +26,10 @@ data/*.parquet
 data/tpcds_page_index.json
 data/tpcds_metadata_manifest.py
 
+# Never commit local DB credentials
+data/db_config.py
+**/db_config.py
+
 # Logs
 *.log
 logs/
