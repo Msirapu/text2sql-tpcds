@@ -16,8 +16,10 @@ name: Deploy to Production
 # ============================================================
 
 on:
-  push:
-    branches: [main]
+  # Disabled auto-trigger — no Azure infra/secrets provisioned yet.
+  # Re-enable "push: branches: [main]" once ACR/Web App/Key Vault
+  # exist and the required repo secrets are configured.
+  workflow_dispatch:
 
 env:
   ACR_LOGIN_SERVER: ${{ secrets.ACR_LOGIN_SERVER }}
