@@ -12,9 +12,9 @@ If any check fails, the request is rejected with a clear error message.
 The specific reason is logged but not shown to the user (security).
 """
 
-import re
 import logging
-from typing import Tuple, Optional
+import re
+from typing import Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ async def validate_input(
     # 2. Prompt injection detection
     is_injection, pattern = detect_prompt_injection(question)
     if is_injection:
-        logger.warning(f"Blocked prompt injection attempt from user input")
+        logger.warning("Blocked prompt injection attempt from user input")
         return False, "Your question contains content that cannot be processed. Please rephrase."
 
     # 3. Content moderation

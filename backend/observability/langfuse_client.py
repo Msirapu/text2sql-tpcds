@@ -22,8 +22,8 @@ This gives complete visibility into:
 """
 
 import logging
-from typing import Optional, Dict, Any, List
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ class PipelineTrace:
         if self.lf:
             try:
                 self.trace = self.lf.trace(
-                    name=f"query_pipeline",
+                    name="query_pipeline",
                     user_id=self.user_id,
                     session_id=self.session_id,
                     input={

@@ -21,7 +21,7 @@ Optional metadata filtering:
 """
 
 import logging
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +75,7 @@ async def resolve_semantic_anchors(
     This uses Track A's output to narrow Track B's search scope.
     """
     try:
-        from qdrant_client import QdrantClient
-        from qdrant_client import models
+        from qdrant_client import QdrantClient, models
 
         client = QdrantClient(
             host=settings.qdrant_host,

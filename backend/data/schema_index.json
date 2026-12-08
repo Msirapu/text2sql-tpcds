@@ -1194,10 +1194,50 @@
             "relationships": {}
           }
         ]
+      },
+      {
+        "node_id": "analyst",
+        "title": "Technical-Created Tables",
+        "summary": "Tables and views created through the Technical tab. Structure is introspected from the live database; descriptions are best-effort LLM-drafted.",
+        "nodes": [
+          {
+            "node_id": "analyst.analyst_view_686aea",
+            "title": "analyst_view_686aea",
+            "summary": "Analyst view containing numeric measurements and derived metrics for each identifier.",
+            "grain": "One row per unique id.",
+            "columns": {
+              "id": {
+                "type": "integer",
+                "key": "",
+                "description": "Unique integer identifier for the record."
+              },
+              "x": {
+                "type": "numeric",
+                "key": "",
+                "description": "Numeric value representing the first measured variable."
+              },
+              "y": {
+                "type": "numeric",
+                "key": "",
+                "description": "Numeric value representing the second measured variable."
+              },
+              "ratio": {
+                "type": "numeric",
+                "key": "",
+                "description": "Numeric value calculated as a ratio (likely involving x and/or y)."
+              },
+              "avg_x": {
+                "type": "numeric",
+                "key": "",
+                "description": "Numeric value representing the average of x (possibly across a broader set)."
+              }
+            },
+            "relationships": {}
+          }
+        ]
       }
     ]
   },
-  "navigation_summary": "[root] TPC-DS Retail Analytics Schema\n  [01] Store Channel (Physical Retail)\n      \u2192 All in-store sales and return transactions. Use for: store r...\n    [01.01] store_sales\n        \u2192 FACT table. One row per line item per store transaction. Pri...\n    [01.02] store_returns\n        \u2192 Returns and refunds against store channel sales. Contains re...\n    [01.03] store\n        \u2192 SELECT THIS NODE for: store state, store city, store locatio...\n  [02] Catalog Channel (Mail/Phone Orders)\n      \u2192 Catalog sales and returns \u2014 mail order and phone orders. Use...\n    [02.01] catalog_sales\n        \u2192 FACT table. One row per catalog order line item. Primary rev...\n    [02.02] catalog_returns\n        \u2192 FACT table. Catalog channel returns. Join with catalog_sales...\n  [03] Web Channel (Online Sales)\n      \u2192 Web/online sales and returns. Use for: web revenue, online o...\n    [03.01] web_sales\n        \u2192 FACT table. One row per web order line item. Primary revenue...\n    [03.02] web_returns\n        \u2192 FACT table. Web channel returns. Join with web_sales for net...\n  [04] Time Dimensions\n      \u2192 Date and time reference tables. ALWAYS include date_dim when...\n    [04.01] date_dim\n        \u2192 DIMENSION. Calendar date lookup. Use d_year for year filter,...\n    [04.02] time_dim\n        \u2192 DIMENSION. Time of day lookup. Use for queries about morning...\n  [05] Product / Item Dimension\n      \u2192 Product catalog. Use when query involves: category, brand, c...\n    [05.01] item\n        \u2192 SELECT for: items, products, top items, item names, product ...\n  [06] Customer Dimensions\n      \u2192 Customer master data and demographics. Use when query involv...\n    [06.01] customer\n        \u2192 DIMENSION. Customer master. Use for preferred customer flag,...\n    [06.02] customer_demographics\n        \u2192 SELECT THIS NODE for: education level, gender (male/female),...\n    [06.03] customer_address\n        \u2192 DIMENSION. Customer shipping/billing addresses. Use for geog...\n    [06.04] household_demographics\n        \u2192 DIMENSION. Household-level demographics: income band, vehicl...\n    [06.05] income_band\n        \u2192 DIMENSION. Income range lookup. Use with household_demograph...\n  [07] Inventory\n      \u2192 Warehouse inventory levels. Use ONLY for inventory quantity,...\n    [07.01] inventory\n        \u2192 FACT table. Daily inventory quantity per item per warehouse....\n    [07.02] warehouse\n        \u2192 DIMENSION. Warehouse/fulfillment center locations.\n  [08] Operational Dimensions (Promotions, Shipping, Call Center)\n      \u2192 Supporting dimensions for promotions, shipping modes, call c...\n    [08.01] promotion\n        \u2192 DIMENSION. Promotional campaigns. Use for promotion/discount...\n    [08.02] ship_mode\n        \u2192 DIMENSION. Shipping methods/carriers. Use for shipping mode ...\n    [08.03] call_center\n        \u2192 DIMENSION. Call center locations. Use for call center perfor...\n    [08.04] catalog_page\n        \u2192 DIMENSION. Catalog page reference. Use for catalog page anal...\n    [08.05] web_page\n        \u2192 DIMENSION. Web page reference. Use for web page analysis.\n    [08.06] web_site\n        \u2192 DIMENSION. Web site reference. Use for web site level analys...\n    [08.07] reason\n        \u2192 DIMENSION. Return reason codes. Use for return reason analys...",
   "leaf_count": 24,
   "business_concepts": {
     "revenue": "Use ss_net_paid (store), cs_net_paid (catalog), ws_net_paid (web). Never mix channels without intent.",

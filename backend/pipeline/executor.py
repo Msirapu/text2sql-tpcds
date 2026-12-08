@@ -47,7 +47,7 @@ Pipeline (in exact order):
 
 import json
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -56,17 +56,18 @@ async def execute_sub_question(
     question: str,
     prior_results: Dict[int, Dict],
     settings,
-    span=None
+    span=None,
+    max_results: int = 200
 ) -> Dict:
     """
     Full pipeline for one sub-question.
     Returns: {sql, rows, row_count, repair_attempts, error, selected_tables, anchor_count}
     """
+    from backend.generation.repair import execute_with_healing
+    from backend.generation.sql_generator import generate_sql
+    from backend.retrieval.reranker import rerank_combined_context
     from backend.retrieval.track_a import get_relevant_schema
     from backend.retrieval.track_b import resolve_semantic_anchors
-    from backend.retrieval.reranker import rerank_combined_context
-    from backend.generation.sql_generator import generate_sql
-    from backend.generation.repair import execute_with_healing
 
     # ── Enrich question with prior results (sequential strategy) ──
     enriched_question = question
@@ -146,7 +147,7 @@ async def execute_sub_question(
         enriched_question,
         selected_schemas,
         semantic_anchors,
-        margin=getattr(settings, 'reranker_margin', 9.0),
+        settings=settings,
         span=span
     )
 
@@ -210,13 +211,13 @@ async def execute_sub_question(
     # ═══════════════════════════════════════════════════════════
     # PHASE 7 — Self-healing execution loop
     # ═══════════════════════════════════════════════════════════
-    final_sql, rows, error, row_count, repair_attempts = await execute_with_healing(
+    final_sql, rows, error, row_count, repair_attempts, truncated = await execute_with_healing(
         initial_sql=initial_sql,
         question=enriched_question,
         reranked_schema=reranked_schemas,
         semantic_anchors=reranked_anchors,
         allowed_tables=table_names,
-        max_rows=getattr(settings, 'max_results', 200),
+        max_rows=max_results,
         settings=settings,
         span=span
     )
@@ -229,7 +230,8 @@ async def execute_sub_question(
         "error": error,
         "selected_tables": table_names,
         "anchor_count": len(reranked_anchors),
-        "blueprint_leak": leaked_tables if leaked_tables else None
+        "blueprint_leak": leaked_tables if leaked_tables else None,
+        "truncated": truncated
     }
 
     logger.info(
@@ -303,7 +305,9 @@ def _build_sql_blueprint(
         if grain_warning:
             lines.append(f"    ⚠️  {grain_warning}")
 
-    # ── Key columns (revenue metrics + filters + display cols) ──
+    # ── Key columns (revenue metrics + filters + keys) ──
+    # NATURAL_KEY is included so sql_generator.py's "use a natural-key
+    # display column instead of the surrogate key" rule has one to point at.
     lines.append("\nKEY COLUMNS:")
     for table_name, node in schemas.items():
         if not isinstance(node, dict):
@@ -316,7 +320,7 @@ def _build_sql_blueprint(
             if isinstance(col_info, dict):
                 key = col_info.get("key", "")
                 desc = col_info.get("description", "")
-                if any(k in key for k in ["REVENUE_MEASURE", "PK", "FILTER"]):
+                if any(k in key for k in ["REVENUE_MEASURE", "PK", "FILTER", "NATURAL_KEY"]):
                     important_cols.append(f"    {col_name} [{key}]: {desc}")
         if important_cols:
             lines.append(f"  {table_name}:")

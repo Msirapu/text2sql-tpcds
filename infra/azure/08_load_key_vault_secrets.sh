@@ -23,8 +23,6 @@ LANGFUSE_NEXTAUTH_SECRET="your_nextauth_secret_min_32_chars_long"
 LANGFUSE_SALT="your_random_salt_here"
 AZURE_TENANT_ID="your_tenant_id"
 AZURE_CLIENT_ID="your_app_registration_client_id"
-VM_HOST="your_vm_public_ip"
-VM_USERNAME="azureuser"
 
 echo "Loading secrets into Key Vault: $KEY_VAULT_NAME..."
 
@@ -53,8 +51,6 @@ load_secret "langfuse-nextauth-secret" "$LANGFUSE_NEXTAUTH_SECRET"
 load_secret "langfuse-salt"            "$LANGFUSE_SALT"
 load_secret "azure-tenant-id"          "$AZURE_TENANT_ID"
 load_secret "azure-client-id"          "$AZURE_CLIENT_ID"
-load_secret "vm-host"                  "$VM_HOST"
-load_secret "vm-username"              "$VM_USERNAME"
 
 echo ""
 echo "✅ All secrets loaded into Key Vault"

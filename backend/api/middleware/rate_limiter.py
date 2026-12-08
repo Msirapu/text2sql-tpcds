@@ -14,9 +14,10 @@ Uses Redis sliding window counters with TTL.
 """
 
 import logging
-from fastapi import Request, HTTPException
+
 from backend.config.settings import get_settings
 from backend.memory.cache import get_redis_client
+from fastapi import HTTPException, Request
 
 logger = logging.getLogger(__name__)
 

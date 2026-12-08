@@ -5,9 +5,10 @@ Logs every request and response as structured JSON.
 Makes it easy to search logs by user, session, latency etc.
 """
 
-import time
-import logging
 import json
+import logging
+import time
+
 from fastapi import Request
 
 logger = logging.getLogger(__name__)

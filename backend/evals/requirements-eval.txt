@@ -1,0 +1,10 @@
+# ── Eval-only dependencies (Ragas) ────────────────────────────
+# Not part of requirements.txt or requirements-dev.txt — these are
+# only needed to run backend/evals/run_ragas_business_tab.py, not for
+# the app itself or for CI's unit-test job.
+-r ../requirements.txt
+
+ragas==0.4.3
+langchain-groq
+langchain-community
+datasets

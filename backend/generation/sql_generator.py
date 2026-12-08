@@ -18,53 +18,26 @@ blueprint actually contains the tables the query needs — that is
 handled upstream by Track A relationship expansion + the reranker's
 relevance filtering (see reranker.py), not by this file.
 """
-import re
 import logging
-from typing import Dict, List, Tuple, Optional
+import re
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
 
-def _build_system_prompt(settings) -> str:
+async def _build_system_prompt(settings) -> str:
     """
-    Build the system prompt using dialect/domain info from settings,
-    falling back to generic, non-domain-specific defaults if unset.
+    Build the system prompt from the Langfuse-hosted (or hardcoded-default
+    fallback) template, filling in dialect/domain from settings — falling
+    back to generic, non-domain-specific defaults if those are unset.
     """
-    dialect = getattr(settings, "sql_dialect", None) or "SQL"
-    domain = getattr(settings, "domain_description", None) or "the connected database"
+    from backend.prompts.manager import get_prompt
 
-    return f"""You are a {dialect} expert for {domain}.
-Generate syntactically correct {dialect} from the blueprint provided.
+    dialect = settings.sql_dialect or "SQL"
+    domain = settings.domain_description or "the connected database"
 
-RULES:
-1. Use ONLY the tables and columns listed in the blueprint
-2. Use EXACT literal values from the translations section — never substitute plain English
-3. Use the join conditions exactly as listed in the blueprint
-4. Prefer explicit date/year columns present in the blueprint over date-extraction functions
-5. Use COUNT(DISTINCT <natural key column>) for entity/transaction counts when the blueprint's
-   grain notes indicate the fact table has multiple rows per transaction — never COUNT(*) in that case
-6. Use the metric column that belongs to the table being measured — if calculating
-   return value use the return amount column from the returns table, if calculating
-   sales value use the revenue column from the sales table. Never substitute a
-   column from a joined table when the primary table has its own measure column.
-7. Never use surrogate key columns (_sk suffix) in SELECT or GROUP BY for 
-   display purposes. Always find a human-readable alternative in the same 
-   table for grouping and display — look for columns named *_name, *_desc, 
-   *_id (natural keys), *_status, *_type, *_category in the blueprint.
-   Example: GROUP BY i_product_name not i_item_sk,
-            GROUP BY s_state not s_store_sk,
-            GROUP BY cd_education_status not cd_demo_sk
-8. No semicolon at end of query
-9. LIMIT N for top-N queries
-10. Reason carefully about whether each join should be LEFT or INNER based on what population
-    the question needs (e.g. a rate/ratio needs the full population as denominator, so the table
-    representing that population should drive the query with LEFT JOIN to any table that only
-    has partial/optional matches).
-11. For ratio/rate/percentage calculations, always cast the numerator to
-    DECIMAL before dividing to avoid integer truncation:
-    COALESCE(count_col, 0)::DECIMAL / NULLIF(total_col, 0)
-
-Return JSON only: {{"generated_sql": "SELECT ..."}}"""
+    template, _ = await get_prompt("sql_generation_system_prompt")
+    return template.format(dialect=dialect, domain=domain)
 
 
 def _extract_sql_from_response(text: str) -> Optional[str]:
@@ -108,7 +81,7 @@ async def generate_sql(
     )
 
     messages = [
-        {"role": "system", "content": _build_system_prompt(settings)},
+        {"role": "system", "content": await _build_system_prompt(settings)},
         {"role": "user", "content": user_prompt}
     ]
 

@@ -13,10 +13,11 @@ Two separate functions:
 Both use the same Redis instance, different key prefixes.
 """
 
-import json
 import hashlib
+import json
 import logging
-from typing import Optional, List, Dict, Any
+from typing import Dict, Optional
+
 import redis.asyncio as aioredis
 
 logger = logging.getLogger(__name__)

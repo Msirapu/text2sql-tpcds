@@ -11,11 +11,11 @@ Priority:
   2. Environment variables (.env.local for local dev)
 """
 
+import logging
 import os
 import time
-import logging
+from dataclasses import dataclass, fields
 from typing import Optional
-from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +80,16 @@ class Settings:
     # Pipeline
     max_repair_attempts: int = 4
     reranker_threshold: float = -4.0
+    reranker_schema_top_k: int = 5
+    reranker_anchor_top_k: int = 6
     track_b_match_limit: int = 6
     max_conversation_history: int = 10
+    sql_dialect: str = "SQL"
+    domain_description: str = "the connected database"
+    schema_doc_id: str = "schema_v1"
+
+    # Azure App Configuration (non-secret tunables, prod/staging only)
+    azure_app_config_endpoint: str = ""
 
     # Rate limiting (commented = disabled by default)
     rate_limit_enabled: bool = False
@@ -143,8 +151,15 @@ def _load_from_env() -> Settings:
 
         max_repair_attempts=int(os.getenv("MAX_REPAIR_ATTEMPTS", "4")),
         reranker_threshold=float(os.getenv("RERANKER_THRESHOLD", "-4.0")),
+        reranker_schema_top_k=int(os.getenv("RERANKER_SCHEMA_TOP_K", "5")),
+        reranker_anchor_top_k=int(os.getenv("RERANKER_ANCHOR_TOP_K", "6")),
         track_b_match_limit=int(os.getenv("TRACK_B_MATCH_LIMIT", "6")),
         max_conversation_history=int(os.getenv("MAX_CONVERSATION_HISTORY", "10")),
+        sql_dialect=os.getenv("SQL_DIALECT", "SQL"),
+        domain_description=os.getenv("DOMAIN_DESCRIPTION", "the connected database"),
+        schema_doc_id=os.getenv("SCHEMA_DOC_ID", "schema_v1"),
+
+        azure_app_config_endpoint=os.getenv("AZURE_APP_CONFIG_ENDPOINT", ""),
 
         rate_limit_enabled=os.getenv("RATE_LIMIT_ENABLED", "false").lower() == "true",
         rate_limit_requests_per_minute=int(os.getenv("RATE_LIMIT_REQUESTS_PER_MINUTE", "20")),
@@ -183,6 +198,39 @@ def _merge_key_vault_secrets(settings: Settings, kv_secrets: dict) -> Settings:
     return settings
 
 
+def _merge_app_config_settings(settings: Settings, app_config_values: dict) -> Settings:
+    """
+    Override settings with Azure App Configuration values.
+
+    Generic and reflection-based (unlike the Key Vault merge's explicit
+    name mapping) — any string key matching a real Settings field name
+    is applied, coerced to that field's declared type. This means adding
+    a new tunable later only requires adding the dataclass field, not
+    touching this function.
+    """
+    field_types = {f.name: f.type for f in fields(Settings)}
+
+    for field_name, raw_value in app_config_values.items():
+        if field_name not in field_types or raw_value is None or raw_value == "":
+            continue
+
+        field_type = field_types[field_name]
+        try:
+            if field_type is bool:
+                value = str(raw_value).strip().lower() == "true"
+            elif field_type is int:
+                value = int(raw_value)
+            elif field_type is float:
+                value = float(raw_value)
+            else:
+                value = raw_value
+            setattr(settings, field_name, value)
+        except (TypeError, ValueError) as e:
+            logger.warning(f"App Configuration: skipping '{field_name}' — bad value {raw_value!r}: {e}")
+
+    return settings
+
+
 async def get_settings() -> Settings:
     """
     Get current settings with 60-second TTL cache.
@@ -208,6 +256,16 @@ async def get_settings() -> Settings:
             logger.debug("Settings refreshed from Key Vault")
         except Exception as e:
             logger.warning(f"Key Vault fetch failed, using env vars: {e}")
+
+        # Non-secret tunables (model, reranker, pipeline knobs) —
+        # same refresh cycle, same fail-open-to-env-vars behavior.
+        try:
+            from backend.config.app_config import get_all_app_config_settings
+            app_config_values = await get_all_app_config_settings(settings.azure_app_config_endpoint)
+            settings = _merge_app_config_settings(settings, app_config_values)
+            logger.debug("Settings refreshed from App Configuration")
+        except Exception as e:
+            logger.warning(f"App Configuration fetch failed, using env vars: {e}")
 
     _settings_cache = settings
     _settings_cache_time = now

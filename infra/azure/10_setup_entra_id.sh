@@ -1,22 +1,30 @@
 #!/bin/bash
 # ============================================================
 # STEP 10 — Setup Microsoft Entra ID Authentication
-# Enables corporate Microsoft account login for your 5 users
+# Enables corporate Microsoft account login for your users, on
+# the backend Container App (Container Apps' built-in auth is
+# the equivalent of Web App's Easy Auth used previously).
 # ============================================================
 
 set -e
 
 RESOURCE_GROUP="text2sql-rg"
-WEBAPP_NAME="text2sql-app"
+BACKEND_APP_NAME="text2sql-backend-production"
 APP_DISPLAY_NAME="Text2SQL TPC-DS"
-WEBAPP_URL="https://${WEBAPP_NAME}.azurewebsites.net"
+
+BACKEND_FQDN=$(az containerapp show \
+    --name "$BACKEND_APP_NAME" \
+    --resource-group "$RESOURCE_GROUP" \
+    --query "properties.configuration.ingress.fqdn" \
+    -o tsv)
+BACKEND_URL="https://${BACKEND_FQDN}"
 
 echo "Creating Entra ID App Registration..."
 
 # ── CREATE APP REGISTRATION ──────────────────────────────────
 APP_ID=$(az ad app create \
     --display-name "$APP_DISPLAY_NAME" \
-    --web-redirect-uris "${WEBAPP_URL}/.auth/login/aad/callback" \
+    --web-redirect-uris "${BACKEND_URL}/.auth/login/aad/callback" \
     --sign-in-audience AzureADMyOrg \
     --query appId \
     -o tsv)
@@ -35,42 +43,42 @@ TENANT_ID=$(az account show --query tenantId -o tsv)
 
 echo "Tenant ID: $TENANT_ID"
 
-# ── ENABLE AUTHENTICATION ON WEB APP ─────────────────────────
-echo "Enabling Entra ID authentication on Web App..."
-az webapp auth microsoft update \
-    --name "$WEBAPP_NAME" \
+# ── ENABLE AUTHENTICATION ON THE CONTAINER APP ────────────────
+echo "Enabling Entra ID authentication on $BACKEND_APP_NAME..."
+az containerapp auth microsoft update \
+    --name "$BACKEND_APP_NAME" \
     --resource-group "$RESOURCE_GROUP" \
     --client-id "$APP_ID" \
     --client-secret "$CLIENT_SECRET" \
     --tenant-id "$TENANT_ID" \
     --yes
 
-# ── SET AUTHENTICATION TO REQUIRE LOGIN ──────────────────────
-az webapp auth update \
-    --name "$WEBAPP_NAME" \
+az containerapp auth update \
+    --name "$BACKEND_APP_NAME" \
     --resource-group "$RESOURCE_GROUP" \
-    --enabled true \
-    --action LoginWithAzureActiveDirectory
+    --action RedirectToLoginPage \
+    --unauthenticated-client-action RedirectToLoginPage
 
 echo ""
 echo "✅ Entra ID authentication configured"
 echo "   App ID: $APP_ID"
 echo "   Tenant ID: $TENANT_ID"
-echo "   Redirect URL: ${WEBAPP_URL}/.auth/login/aad/callback"
+echo "   Redirect URL: ${BACKEND_URL}/.auth/login/aad/callback"
 echo ""
 echo "Update Key Vault with:"
 echo "  azure-tenant-id: $TENANT_ID"
 echo "  azure-client-id: $APP_ID"
 echo "  azure-client-secret: $CLIENT_SECRET"
 echo ""
-echo "To add your 5 users:"
-echo "  az ad user list --filter \"userPrincipalName eq 'user@yourdomain.com'\""
-echo "  No additional configuration needed — all users in your tenant can access"
+echo "All users in your tenant can sign in — no additional per-user"
+echo "configuration needed unless you want to restrict to specific users/groups"
+echo "(see 'Assignment required' on the app registration's Enterprise"
+echo "Application if you need to lock this down further)."
 echo ""
 echo "✅ All Azure infrastructure is now configured"
 echo ""
 echo "Next steps:"
-echo "  1. SSH to VM and run: 04_load_tpcds.sh"
-echo "  2. Start VM services: docker compose -f docker-compose.services.yml up -d"
-echo "  3. Add GitHub Secrets"
-echo "  4. Push code to GitHub"
+echo "  1. Load TPC-DS data: run data/load_tpcds.py against the new"
+echo "     PostgreSQL Flexible Server (see SETUP.md)"
+echo "  2. Add the required GitHub Secrets (see SETUP.md)"
+echo "  3. Trigger .github/workflows/deploy.yml (workflow_dispatch) when ready"

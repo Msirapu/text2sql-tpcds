@@ -78,6 +78,7 @@ async def merge_results(
         sql = result.get("sql", "") or ""
         repair_attempts = result.get("repair_attempts", 0) or 0
         error = result.get("error", "") or ""
+        truncated = result.get("truncated", False)
 
         total_rows += row_count
         total_repairs += repair_attempts
@@ -93,7 +94,8 @@ async def merge_results(
             "rows": rows,
             "row_count": row_count,
             "sql": sql,
-            "error": error
+            "error": error,
+            "truncated": truncated
         })
 
         logger.info(

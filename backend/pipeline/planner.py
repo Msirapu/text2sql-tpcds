@@ -4,68 +4,9 @@ Query Planner — deterministic multi-question detection + LLM planning
 
 import logging
 import re
-from typing import List, Dict
+from typing import Dict, List
 
 logger = logging.getLogger(__name__)
-
-
-PLANNER_SYSTEM_PROMPT = """You plan SQL query execution for the connected database.
-
-Given a question and conversation history, return JSON:
-
-{
-  "is_complex": false,
-  "resolved_question": "standalone question with references resolved",
-  "execution_strategy": "SIMPLE",
-  "merge_mode": "NONE",
-  "sub_questions": [
-    {
-      "id": 1,
-      "question": "...",
-      "depends_on": [],
-      "is_final_answer": true
-    }
-  ]
-}
-
-Execution strategies:
-
-- SIMPLE:
-  Single question requiring one SQL query.
-
-- PARALLEL_MERGE:
-  Multiple independent questions that can be executed independently.
-  This includes q1)/q2) markers, numbered lists, or multiple distinct
-  questions joined with "and", "and also", etc.
-
-- SEQUENTIAL:
-  A question depends on the result of a previous question.
-
-Merge modes:
-
-- NONE:
-  Used for SIMPLE and SEQUENTIAL.
-
-- MULTIPLE_TABLES:
-  Used when the user asks for multiple independent results that should
-  be displayed separately.
-
-- COMBINE:
-  Used only when the original question explicitly asks to combine,
-  compare, calculate, derive, or synthesize multiple results.
-
-IMPORTANT:
-
-When multiple independent questions are detected, use PARALLEL_MERGE.
-
-For independent questions, use MULTIPLE_TABLES by default.
-
-Use COMBINE only when the original question explicitly requires a
-calculation, comparison, ratio, percentage, difference, growth, sum,
-or other derived result.
-
-Return only JSON, no other text.
-"""
 
 
 async def plan_query(
@@ -76,6 +17,7 @@ async def plan_query(
 ) -> Dict:
 
     from backend.llm.client import call_llm, extract_json
+    from backend.prompts.manager import get_prompt
 
     # Deterministically handle the common multi-question case before
     # asking the LLM. This prevents truncated planner JSON from silently
@@ -88,9 +30,10 @@ async def plan_query(
         )
         return deterministic_plan
 
+    system_prompt, _ = await get_prompt("planner_prompt")
     history_text = _format_history_brief(conversation_history)
     messages = [
-        {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": (
             f"History:\n{history_text}\n\n"
             f"Question: {question}\n\n"

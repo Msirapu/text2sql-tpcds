@@ -22,11 +22,10 @@ Each independent sub-question remains a separate result
 and is returned through `sub_results`.
 """
 
-import uuid
-import json
-import time
 import logging
-import asyncio
+import time
+import uuid
+from decimal import Decimal
 from typing import Dict, List
 
 logger = logging.getLogger(__name__)
@@ -45,21 +44,20 @@ async def run_pipeline(
     Returns a dict matching the QueryResponse schema.
     """
 
-    from backend.observability.langfuse_client import PipelineTrace
     from backend.guardrails.input_guard import validate_input
     from backend.guardrails.output_guard import validate_output
-    from backend.memory.cache import (
-        get_cached_result,
-        set_cached_result
-    )
-    from backend.memory.session import (
-        get_conversation_history,
-        append_turn,
-        get_or_create_session_id
-    )
-    from backend.pipeline.planner import plan_query
+    from backend.llm.client import get_token_accumulator, reset_token_accumulator
+    from backend.memory.cache import get_cached_result, set_cached_result
+    from backend.memory.session import append_turn, get_conversation_history, get_or_create_session_id
+    from backend.memory.token_usage import record_query_tokens
+    from backend.observability.langfuse_client import PipelineTrace
+    from backend.pipeline.error_messages import translate_pipeline_error
     from backend.pipeline.executor import execute_sub_question
+    from backend.pipeline.intent_classifier import classify_intent
     from backend.pipeline.merger import merge_results
+    from backend.pipeline.planner import plan_query
+
+    reset_token_accumulator()
 
     turn_id = str(uuid.uuid4())[:8]
     pipeline_start = time.time()
@@ -117,6 +115,82 @@ async def run_pipeline(
                     error_msg,
                     "input_guardrails"
                 )
+
+        # ======================================================
+        # PHASE 0.5: Intent Classification
+        #
+        # Distinguishes real data questions (SQL_RETRIEVAL, handled
+        # by the normal pipeline below) from questions about the
+        # schema itself (METADATA_DISCOVERY) or chitchat — these are
+        # answered directly here, grounded strictly in the real
+        # schema tree, rather than being run through SQL generation
+        # where they previously errored. Genuinely ambiguous
+        # questions come back UNCLEAR with a clarifying question to
+        # ask the user instead of a guess.
+        # ======================================================
+
+        with trace.phase("intent_classification") as span:
+
+            span.set_input({"question": question})
+
+            classification = await classify_intent(
+                question, history, settings, span
+            )
+
+            span.set_output(classification)
+
+        if classification["intent"] != "SQL_RETRIEVAL":
+
+            answer_text = (
+                classification.get("clarifying_question")
+                if classification["intent"] == "UNCLEAR"
+                else classification.get("answer")
+            ) or "I'm not sure how to answer that — could you rephrase it?"
+
+            non_data_response = {
+                "status": "success",
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "sql": None,
+                "rows": [],
+                "row_count": 0,
+                "columns": [],
+                "answer_text": answer_text,
+                "is_followup": len(history) > 0,
+                "from_cache": False,
+                "was_decomposed": False,
+                "execution_strategy": None,
+                "sub_question_count": 0,
+                "total_repair_attempts": 0,
+                "total_latency_ms": round((time.time() - pipeline_start) * 1000, 2),
+                "total_tokens": get_token_accumulator(),
+                "error_message": None,
+                "error_phase": None,
+                "sub_question_results": []
+            }
+            non_data_response["total_tokens"]["total"] = (
+                non_data_response["total_tokens"]["input"]
+                + non_data_response["total_tokens"]["output"]
+            )
+
+            await record_query_tokens(
+                non_data_response["total_tokens"]["input"],
+                non_data_response["total_tokens"]["output"],
+                settings
+            )
+            await append_turn(
+                user_id=user_id, session_id=session_id,
+                question=question, answer_text=answer_text,
+                sql=None, rows=[], row_count=0,
+                turn_id=turn_id, settings=settings
+            )
+
+            logger.info(
+                f"Intent classified as {classification['intent']} "
+                f"(non-data response): turn={turn_id}"
+            )
+
+            return non_data_response
 
         # ======================================================
         # PHASE 1: Cache Lookup
@@ -238,7 +312,8 @@ async def run_pipeline(
                     sq["question"],
                     {},
                     settings,
-                    span
+                    span,
+                    max_results
                 )
 
                 span.set_output({
@@ -294,7 +369,8 @@ async def run_pipeline(
                         sq["question"],
                         prior,
                         settings,
-                        span
+                        span,
+                        max_results
                     )
 
                     span.set_output({
@@ -362,14 +438,15 @@ async def run_pipeline(
                         sq["question"],
                         {},
                         settings,
-                        span
+                        span,
+                        max_results
                     )
-        
+
                     span.set_output({
                         "row_count": result.get("row_count", 0),
                         "repair_attempts": result.get("repair_attempts", 0)
                     })
-        
+
                     # Store exactly one result for this sub-question.
                     sub_results[sq["id"]] = result
         
@@ -406,9 +483,10 @@ async def run_pipeline(
                         sq["question"],
                         prior,
                         settings,
-                        span
+                        span,
+                        max_results
                     )
-        
+
                     span.set_output({
                         "row_count": result.get("row_count", 0),
                         "repair_attempts": result.get("repair_attempts", 0),
@@ -553,11 +631,6 @@ async def run_pipeline(
                         ""
                     ) or ""
 
-                    sr_error = sr.get(
-                        "error",
-                        ""
-                    ) or ""
-
                     if sr_rows:
 
                         clean_sr_rows, is_valid, validation_msg = (
@@ -585,8 +658,7 @@ async def run_pipeline(
                         sr["row_count"] = 0
 
                     if sr.get("error"):
-                        sr["error"] = _friendly_pipeline_error(sr["error"])
-                        sr_error = sr["error"]
+                        sr["error"] = translate_pipeline_error(sr["error"])
 
                     total_validated_rows += sr.get(
                         "row_count",
@@ -675,6 +747,18 @@ async def run_pipeline(
                 f"for your query."
             )
 
+            truncated_ids = [
+                sr["id"] for sr in sub_results_for_ui if sr.get("truncated")
+            ]
+            if truncated_ids:
+                answer_text += (
+                    f" Sub-question{'s' if len(truncated_ids) != 1 else ''} "
+                    f"{', '.join(str(i) for i in truncated_ids)} matched more rows "
+                    f"than the {max_results} shown — narrow the question "
+                    f"(add a filter, or ask for a specific top-N/aggregate) "
+                    f"for a complete answer."
+                )
+
         else:
 
             final_error = final_result.get("error") or ""
@@ -692,7 +776,7 @@ async def run_pipeline(
             )
 
             if is_real_failure:
-                answer_text = _friendly_pipeline_error(final_error)
+                answer_text = translate_pipeline_error(final_error)
                 logger.warning(
                     f"Pipeline failure surfaced to user: "
                     f"turn={turn_id} raw_error={final_error!r}"
@@ -702,7 +786,9 @@ async def run_pipeline(
                     resolved_question,
                     final_sql,
                     final_rows,
-                    final_row_count
+                    final_row_count,
+                    final_result.get("truncated", False),
+                    max_results
                 )
 
         # ======================================================
@@ -713,6 +799,13 @@ async def run_pipeline(
             (time.time() - pipeline_start) * 1000,
             2
         )
+
+        token_usage = get_token_accumulator()
+        total_tokens = {
+            "input": token_usage["input"],
+            "output": token_usage["output"],
+            "total": token_usage["input"] + token_usage["output"]
+        }
 
         # Ensure every decomposed result contains the original question
 # required by the QueryResponse model.
@@ -779,6 +872,8 @@ async def run_pipeline(
             "total_latency_ms":
                 total_latency_ms,
 
+            "total_tokens": total_tokens,
+
             # Populated only when the pipeline genuinely failed
             # (see is_real_failure above) so the UI's existing
             # error-rendering path picks it up.
@@ -791,6 +886,12 @@ async def run_pipeline(
             "sub_question_results":
                 sub_results_for_ui
         }
+
+        await record_query_tokens(
+            token_usage["input"],
+            token_usage["output"],
+            settings
+        )
 
         # ======================================================
         # PHASE 7: Cache
@@ -863,54 +964,13 @@ async def run_pipeline(
         return response
 
 
-def _friendly_pipeline_error(raw_error: str) -> str:
-    """
-    Translate an internal pipeline/DB error string into a message
-    that is safe and clear to show directly to end users.
-
-    Internal error strings (SQL syntax errors, undefined table/column
-    names, security-check rejections, DB driver exceptions) can leak
-    schema details or look like a crash to a non-technical user.
-    This maps known error shapes to plain-language explanations and
-    always falls back to a generic message rather than ever passing
-    a raw internal string through to the UI.
-    """
-    error = (raw_error or "").strip()
-    lowered = error.lower()
-
-    if "security check failed" in lowered:
-        return "I couldn't safely generate a query for that question. Please try rephrasing it."
-    if error.startswith("SYNTAX_ERROR"):
-        return "I generated an invalid query for that question. Please try rephrasing it."
-    if error.startswith("UNDEFINED_TABLE") or error.startswith("UNDEFINED_COLUMN"):
-        return "I referenced data that isn't available for that question. Please try rephrasing it."
-    if error.startswith("CONNECTION_LIMIT"):
-        return "The database is temporarily overloaded. Please try again in a moment."
-    if error.startswith("EXECUTION_ERROR"):
-        return "The database couldn't run the generated query. Please try rephrasing your question."
-    if "schema retrieval failed" in lowered:
-        return "I couldn't determine which data to use for that question. Please try again."
-    if "sql generation returned empty result" in lowered:
-        return "I wasn't able to generate a query for that question. Please try rephrasing it."
-    if "logic flaw" in lowered:
-        return (
-            "I generated a query but wasn't confident it correctly answers "
-            "your question. Please try rephrasing it or being more specific."
-        )
-    if "max attempts exceeded" in lowered:
-        return (
-            "I wasn't able to produce a working query for that question "
-            "after several attempts. Please try rephrasing it."
-        )
-
-    return "Something went wrong while processing your question. Please try again or rephrase it."
-
-
 def _build_answer_text(
     question: str,
     sql: str,
     rows: List,
-    row_count: int
+    row_count: int,
+    truncated: bool = False,
+    max_results: int = 200
 ) -> str:
     """
     Build a brief natural-language summary of a normal result.
@@ -918,6 +978,14 @@ def _build_answer_text(
 
     if row_count == 0:
         return f"No results found for: {question}"
+
+    truncation_note = (
+        f" Your query matched more than {max_results} rows — "
+        f"showing the first {max_results}. Narrow the question "
+        f"(add a filter, or ask for a specific top-N/aggregate) "
+        f"for a complete answer."
+        if truncated else ""
+    )
 
     if row_count == 1 and rows:
 
@@ -931,20 +999,22 @@ def _build_answer_text(
 
             if isinstance(
                 value,
-                (int, float)
+                (int, float, Decimal)
             ):
                 return (
                     f"The {key} is "
                     f"{value:,}"
+                    f"{truncation_note}"
                 )
 
-            return f"Result: {value}"
+            return f"Result: {value}{truncation_note}"
 
     return (
         f"Found {row_count:,} "
         f"result"
         f"{'s' if row_count != 1 else ''} "
         f"for your query."
+        f"{truncation_note}"
     )
 
 

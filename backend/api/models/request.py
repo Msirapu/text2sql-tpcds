@@ -12,7 +12,8 @@ Why this matters:
 - Prevents crashes from missing/wrong-type fields
 """
 
-from typing import Optional, List
+from typing import Optional
+
 from pydantic import BaseModel, Field, validator
 
 

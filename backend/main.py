@@ -24,20 +24,21 @@ Routes:
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.exceptions import RequestValidationError
 
-from backend.config.settings import get_settings
-from backend.api.routes import query, health, admin
 from backend.api.middleware.error_handler import (
+    general_exception_handler,
     http_exception_handler,
     validation_exception_handler,
-    general_exception_handler
 )
-from backend.api.middleware.request_logger import request_logger_middleware
 from backend.api.middleware.rate_limiter import rate_limit_middleware
+from backend.api.middleware.request_logger import request_logger_middleware
+from backend.api.routes import admin, analyst, health, query, schema, usage
+from backend.config.settings import get_settings
+from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +108,24 @@ app = FastAPI(
 )
 
 # ── CORS ──────────────────────────────────────────────────────
-# Allow Streamlit UI to call the backend
+# Read directly from env (not via get_settings()) because middleware
+# is registered at import time, before the async lifespan/Key Vault
+# load runs. Comma-separated list; defaults to the local Streamlit
+# UI's own origin. The UI itself never calls the backend from browser
+# JS (ui/app.py uses server-side `requests`, not fetch()), so this is
+# purely a guard against other browser-based callers — no cookies are
+# used for auth (Entra ID identity travels in headers), so credentials
+# aren't needed either.
+_cors_origins = [
+    o.strip() for o in
+    os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:8501").split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Tighten in production if needed
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -129,3 +143,6 @@ app.add_exception_handler(Exception, general_exception_handler)
 app.include_router(query.router, tags=["query"])
 app.include_router(health.router, tags=["health"])
 app.include_router(admin.router, tags=["admin"])
+app.include_router(usage.router, tags=["usage"])
+app.include_router(schema.router, tags=["schema"])
+app.include_router(analyst.router, tags=["analyst"])

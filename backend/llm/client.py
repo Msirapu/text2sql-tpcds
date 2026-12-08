@@ -26,13 +26,49 @@ Why per-call max_tokens:
   Total TPM per happy-path query: ~6,060 (well under 8,000 limit)
 """
 
-import re
+import asyncio
+import contextvars
 import json
 import logging
+import re
 import time
-from typing import List, Dict, Tuple, Optional
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+# ── PER-REQUEST TOKEN ACCUMULATOR ───────────────────────────────
+# Task-local (not a plain module global) so concurrent requests each
+# get their own isolated running total under asyncio, even though
+# every call_llm() invocation — planner, tree nav, sql gen, critic,
+# repair — funnels through this one function regardless of which
+# pipeline (Business query or Analyst DDL preview) is calling it.
+_token_accumulator: "contextvars.ContextVar[Optional[Dict[str, int]]]" = (
+    contextvars.ContextVar("llm_token_accumulator", default=None)
+)
+
+
+def reset_token_accumulator() -> None:
+    """Start a fresh per-request token accumulator. Call once at the
+    top of a pipeline run, before any call_llm() calls happen."""
+    _token_accumulator.set({"input": 0, "output": 0})
+
+
+def get_token_accumulator() -> Dict[str, int]:
+    """Read the current accumulator without resetting it. Returns
+    zeros if reset_token_accumulator() was never called in this
+    context (e.g. call_llm used outside a tracked pipeline run)."""
+    acc = _token_accumulator.get()
+    if acc is None:
+        return {"input": 0, "output": 0}
+    return dict(acc)
+
+
+def _accumulate_tokens(input_tokens: int, output_tokens: int) -> None:
+    acc = _token_accumulator.get()
+    if acc is None:
+        return
+    acc["input"] += input_tokens
+    acc["output"] += output_tokens
 
 
 def extract_json(text: str) -> Optional[Dict]:
@@ -116,11 +152,18 @@ async def call_llm(
     max_tok = max_tokens if max_tokens is not None else settings.llm_max_tokens
 
     if provider == "groq":
-        return await _call_groq(messages, settings.groq_api_key, model, temp, max_tok, json_mode)
+        text, input_tokens, output_tokens = await _call_groq(
+            messages, settings.groq_api_key, model, temp, max_tok, json_mode
+        )
     elif provider == "openai":
-        return await _call_openai(messages, settings.openai_api_key, model, temp, max_tok, json_mode)
+        text, input_tokens, output_tokens = await _call_openai(
+            messages, settings.openai_api_key, model, temp, max_tok, json_mode
+        )
     else:
         raise ValueError(f"Unknown LLM provider: {provider}")
+
+    _accumulate_tokens(input_tokens, output_tokens)
+    return text, input_tokens, output_tokens
 
 
 async def _call_groq(
@@ -132,11 +175,11 @@ async def _call_groq(
     json_mode: bool
 ) -> Tuple[str, int, int]:
     try:
-        from groq import Groq
+        from groq import AsyncGroq
     except ImportError:
         raise ImportError("groq package not installed. Run: pip install groq")
 
-    client = Groq(api_key=api_key)
+    client = AsyncGroq(api_key=api_key)
     kwargs = {
         "model": model,
         "messages": messages,
@@ -150,7 +193,7 @@ async def _call_groq(
     for attempt in range(max_retries):
         try:
             start = time.time()
-            response = client.chat.completions.create(**kwargs)
+            response = await client.chat.completions.create(**kwargs)
             latency = (time.time() - start) * 1000
 
             text = response.choices[0].message.content or ""
@@ -181,7 +224,7 @@ async def _call_groq(
                     f"(attempt {attempt + 1}/{max_retries}) — "
                     f"waiting {wait_seconds}s before retry"
                 )
-                time.sleep(wait_seconds)
+                await asyncio.sleep(wait_seconds)
                 continue
 
             logger.error(f"Groq API call failed after {attempt + 1} attempts: {e}")
@@ -199,11 +242,11 @@ async def _call_openai(
     json_mode: bool
 ) -> Tuple[str, int, int]:
     try:
-        from openai import OpenAI
+        from openai import AsyncOpenAI
     except ImportError:
         raise ImportError("openai package not installed. Run: pip install openai")
 
-    client = OpenAI(api_key=api_key)
+    client = AsyncOpenAI(api_key=api_key)
     kwargs = {
         "model": model,
         "messages": messages,
@@ -217,7 +260,7 @@ async def _call_openai(
     for attempt in range(max_retries):
         try:
             start = time.time()
-            response = client.chat.completions.create(**kwargs)
+            response = await client.chat.completions.create(**kwargs)
             latency = (time.time() - start) * 1000
 
             text = response.choices[0].message.content or ""
@@ -239,7 +282,7 @@ async def _call_openai(
                     f"OpenAI rate limit (attempt {attempt + 1}/{max_retries}) — "
                     f"waiting {wait_seconds}s before retry"
                 )
-                time.sleep(wait_seconds)
+                await asyncio.sleep(wait_seconds)
                 continue
             logger.error(f"OpenAI API call failed: {e}")
             raise

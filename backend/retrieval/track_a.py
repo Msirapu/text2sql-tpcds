@@ -27,7 +27,7 @@ PHASE 3 — Reranker filters candidates (reranker.py):
 
 import json
 import logging
-from typing import Dict, List, Tuple, Optional, Set
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ async def _load_from_cosmos(settings) -> Tuple[Optional[Dict], Optional[str]]:
         client = CosmosClient(url=settings.cosmos_endpoint, credential=settings.cosmos_key)
         db = client.get_database_client(settings.cosmos_database)
         container = db.get_container_client(settings.cosmos_container)
-        schema_doc_id = getattr(settings, "schema_doc_id", "schema_v1")
+        schema_doc_id = settings.schema_doc_id
         items = list(container.query_items(
             query=f"SELECT * FROM c WHERE c.id = '{schema_doc_id}'",
             enable_cross_partition_query=True
@@ -126,12 +126,23 @@ def _get_node_by_id(tree: Dict, node_id: str) -> Optional[Dict]:
 
 
 def _collect_leaf_nodes(node: Dict) -> List[Dict]:
-    children = node.get("nodes", [])
-    if not children:
+    """
+    A real table/leaf node always carries a "columns" key (see
+    generate_page_index.py / schema_sync.py — every leaf this tree
+    ever produces has one). Testing for that, rather than "has no
+    children", is what actually distinguishes a table from a domain
+    container — an EMPTY domain (no children left, e.g. after all its
+    analyst-created tables were dropped) has neither, and the old
+    "no children" test misidentified it as a phantom table with no
+    columns. Verified this miscounted a real /schema/graph and an
+    intent-classifier table count by exactly one before the fix.
+    """
+    if "columns" in node:
         return [node]
     leaves = []
-    for child in children:
-        leaves.extend(_collect_leaf_nodes(child))
+    for child in node.get("nodes", []):
+        if isinstance(child, dict):
+            leaves.extend(_collect_leaf_nodes(child))
     return leaves
 
 
@@ -139,15 +150,23 @@ def _get_all_leaf_nodes(tree: Dict) -> Dict[str, Dict]:
     """Flat index of all leaf nodes keyed by table name (first word of title)."""
     index = {}
     def traverse(node):
-        children = node.get("nodes", [])
-        if not children:
+        if "columns" in node:
             title = node.get("title", "").split(" ")[0].lower()
             if title:
                 index[title] = node
-        for child in children:
-            traverse(child)
+            return
+        for child in node.get("nodes", []):
+            if isinstance(child, dict):
+                traverse(child)
     traverse(tree)
     return index
+
+
+def get_table_node(tree: Dict, table_name: str) -> Optional[Dict]:
+    """Look up a single leaf/table node by name (case-insensitive), e.g. for the analyst's 'describe' intent."""
+    if not table_name:
+        return None
+    return _get_all_leaf_nodes(tree).get(table_name.lower().strip())
 
 
 def fetch_full_schemas(tree: Dict, node_ids: List[str]) -> Dict[str, Dict]:

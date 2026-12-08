@@ -9,10 +9,11 @@ Every field is documented so the Streamlit UI knows
 exactly what to expect from the backend.
 """
 
-from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
 from datetime import datetime
 from enum import Enum
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
 
 
 class PhaseStatus(str, Enum):
@@ -95,6 +96,12 @@ class QueryResponse(BaseModel):
     # ── Timing ────────────────────────────────────────────────
     total_latency_ms: float = Field(0.0, description="Total end-to-end latency in milliseconds")
     timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+    # ── Token usage ───────────────────────────────────────────
+    total_tokens: Optional[Dict[str, int]] = Field(
+        None,
+        description="Token usage for this query: {input, output, total}"
+    )
 
     # ── Error ─────────────────────────────────────────────────
     error_message: Optional[str] = Field(None, description="Error message if status is error")

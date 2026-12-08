@@ -15,11 +15,12 @@ to "local-dev-user" so the pipeline still works.
 import base64
 import json
 import logging
-from fastapi import APIRouter, Request, HTTPException
+
 from backend.api.models.request import QueryRequest
 from backend.api.models.response import QueryResponse
 from backend.config.settings import get_settings
 from backend.pipeline.orchestrator import run_pipeline
+from fastapi import APIRouter, Request
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

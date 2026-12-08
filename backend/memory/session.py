@@ -21,9 +21,10 @@ TTL: 1 hour of inactivity (refreshed on each turn)
 """
 
 import json
-import uuid
 import logging
-from typing import Optional, List, Dict, Any
+import uuid
+from typing import Dict, List, Optional
+
 from backend.memory.cache import get_redis_client
 
 logger = logging.getLogger(__name__)

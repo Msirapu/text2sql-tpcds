@@ -37,16 +37,15 @@ This combination is robust against:
 """
 
 import logging
-from typing import Dict, List, Tuple, Set
+from typing import Dict, List, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
-# Keep this many schemas after reranking.
-# 8 covers complex multi-join queries (3 fact + 3 dimension + 2 auxiliary)
-# without flooding the blueprint with irrelevant tables.
+# Fallback defaults, used only when no settings object is passed in.
+# In normal operation these are overridden by settings.reranker_schema_top_k
+# / settings.reranker_anchor_top_k, which are hot-reloadable via Azure App
+# Configuration — see backend/config/app_config.py.
 DEFAULT_SCHEMA_TOP_K = 5
-
-# Keep this many semantic anchors after reranking.
 DEFAULT_ANCHOR_TOP_K = 6
 
 
@@ -90,8 +89,7 @@ async def rerank_combined_context(
     question: str,
     selected_schemas: Dict[str, Dict],
     semantic_anchors: List[Dict],
-    threshold: float = None,   # deprecated, ignored
-    margin: float = None,      # deprecated, ignored
+    settings=None,
     span=None
 ) -> Tuple[Dict, List[Dict]]:
     """
@@ -102,8 +100,14 @@ async def rerank_combined_context(
     the LLM navigator explicitly selected. These are always kept regardless
     of cross-encoder score.
 
+    schema_top_k/anchor_top_k come from settings.reranker_schema_top_k /
+    settings.reranker_anchor_top_k when settings is provided (hot-reloadable
+    via Azure App Configuration), else fall back to the module defaults below.
+
     Returns: (reranked_schemas, reranked_anchors)
     """
+    schema_top_k = getattr(settings, "reranker_schema_top_k", DEFAULT_SCHEMA_TOP_K)
+    anchor_top_k = getattr(settings, "reranker_anchor_top_k", DEFAULT_ANCHOR_TOP_K)
     from backend.retrieval.track_b import _get_reranker
 
     # Extract and remove the core table tracking metadata
@@ -173,11 +177,11 @@ async def rerank_combined_context(
     non_core_sorted = [c for c in schema_candidates if not c["is_core"]]
 
     # How many non-core slots remain after protecting core tables
-    remaining_slots = max(0, DEFAULT_SCHEMA_TOP_K - len(core_schemas))
+    remaining_slots = max(0, schema_top_k - len(core_schemas))
     top_non_core = non_core_sorted[:remaining_slots]
 
     reranked_schemas = {**core_schemas, **{c["key"]: c["original"] for c in top_non_core}}
-    reranked_anchors = [c["original"] for c in anchor_candidates[:DEFAULT_ANCHOR_TOP_K]]
+    reranked_anchors = [c["original"] for c in anchor_candidates[:anchor_top_k]]
 
     logger.info(
         f"Reranking: {len(real_schemas)} → {len(reranked_schemas)} tables "

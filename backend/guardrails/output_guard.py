@@ -8,9 +8,9 @@ Validates and cleans results before returning to user.
 3. Output content moderation — check answer text for violations
 """
 
-import re
 import logging
-from typing import List, Dict, Any, Tuple
+import re
+from typing import Any, Dict, List, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,6 @@ def mask_pii_in_rows(rows: List[Dict[str, Any]], enabled: bool = True) -> Tuple[
         masked_row = {}
         for key, value in row.items():
             if isinstance(value, str):
-                original = value
                 for pii_type, pattern in PII_PATTERNS.items():
                     if pattern.search(value):
                         value = pattern.sub(f"[{pii_type.upper()}_MASKED]", value)

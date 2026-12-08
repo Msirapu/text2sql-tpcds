@@ -9,8 +9,8 @@ Fetches all secrets in one batch call to minimize latency.
 Called every 60 seconds by the settings module.
 """
 
-import os
 import logging
+import os
 from typing import Dict
 
 logger = logging.getLogger(__name__)
@@ -31,8 +31,6 @@ SECRET_NAMES = [
     "langfuse-salt",
     "azure-tenant-id",
     "azure-client-id",
-    "vm-host",
-    "vm-username",
 ]
 
 
@@ -47,8 +45,8 @@ async def get_all_secrets() -> Dict[str, str]:
         return {}
 
     try:
+        from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
         from azure.keyvault.secrets import SecretClient
-        from azure.identity import ManagedIdentityCredential, DefaultAzureCredential
 
         # ManagedIdentityCredential — works on Azure VM and Web App
         # DefaultAzureCredential — also works locally with az login

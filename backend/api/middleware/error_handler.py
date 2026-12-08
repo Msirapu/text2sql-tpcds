@@ -15,12 +15,13 @@ With this:
   - Error IDs allow correlation with logs
 """
 
-import uuid
 import logging
 import traceback
-from fastapi import Request, HTTPException
-from fastapi.responses import JSONResponse
+import uuid
+
+from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 

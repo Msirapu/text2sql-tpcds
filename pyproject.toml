@@ -1,0 +1,20 @@
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+markers = [
+    "e2e: hits a live running backend over HTTP with real LLM calls — needs BACKEND_URL and a real GROQ_API_KEY, costs real API money, not run by a plain local `pytest`",
+]
+addopts = "-m 'not e2e'"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["backend"]
+# Ad hoc scratch/debug scripts, not shipped package code (see CODEBASE.md) —
+# excluded from lint enforcement rather than "fixed" as if they were real.
+extend-exclude = ["backend/_test_business.py", "backend/_test_technical.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]

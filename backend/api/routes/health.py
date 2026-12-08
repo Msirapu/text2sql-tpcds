@@ -13,9 +13,10 @@ Returns status of: PostgreSQL, Qdrant, Redis, Langfuse, Cosmos DB
 """
 
 import logging
-from fastapi import APIRouter
+
 from backend.api.models.response import HealthResponse
 from backend.config.settings import get_settings
+from fastapi import APIRouter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

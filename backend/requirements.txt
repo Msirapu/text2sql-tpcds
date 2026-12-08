@@ -26,6 +26,7 @@ redis[asyncio]==5.1.1
 # ── Azure SDK ────────────────────────────────────────────────
 azure-cosmos==4.7.0
 azure-keyvault-secrets==4.8.0
+azure-appconfiguration==1.7.1
 azure-identity==1.18.0
 
 # ── Observability ────────────────────────────────────────────
