@@ -6,23 +6,20 @@
 
 set -e
 
-KEY_VAULT_NAME="text2sql-kv"
+KEY_VAULT_NAME="${KEY_VAULT_NAME:-text2sql-kv}"
 
-# ── FILL IN YOUR ACTUAL VALUES ────────────────────────────────
-GROQ_API_KEY="your_groq_api_key"
-OPENAI_API_KEY="your_openai_api_key"
-POSTGRES_PASSWORD="your_strong_postgres_password"
-COSMOS_ENDPOINT="https://your-cosmos.documents.azure.com:443/"
-COSMOS_KEY="your_cosmos_key"
-QDRANT_API_KEY="your_qdrant_api_key"
-REDIS_PASSWORD="your_strong_redis_password"
-LANGFUSE_PUBLIC_KEY="pk-lf-your-key"
-LANGFUSE_SECRET_KEY="sk-lf-your-key"
-LANGFUSE_POSTGRES_PASSWORD="your_langfuse_postgres_password"
-LANGFUSE_NEXTAUTH_SECRET="your_nextauth_secret_min_32_chars_long"
-LANGFUSE_SALT="your_random_salt_here"
-AZURE_TENANT_ID="your_tenant_id"
-AZURE_CLIENT_ID="your_app_registration_client_id"
+required_vars=(
+    GROQ_API_KEY OPENAI_API_KEY POSTGRES_PASSWORD COSMOS_ENDPOINT COSMOS_KEY
+    QDRANT_API_KEY REDIS_PASSWORD LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY
+    LANGFUSE_POSTGRES_PASSWORD LANGFUSE_NEXTAUTH_SECRET LANGFUSE_SALT
+    AZURE_TENANT_ID AZURE_CLIENT_ID
+)
+for name in "${required_vars[@]}"; do
+    if [[ -z "${!name:-}" ]]; then
+        echo "Missing required environment variable: $name" >&2
+        exit 1
+    fi
+done
 
 echo "Loading secrets into Key Vault: $KEY_VAULT_NAME..."
 
