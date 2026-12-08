@@ -30,7 +30,7 @@ POSTGRES_HOST = os.getenv("POSTGRES_HOST", "127.0.0.1")
 POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
 POSTGRES_DB   = os.getenv("POSTGRES_DB", "tpcds")
 POSTGRES_USER = os.getenv("POSTGRES_USER", "tpcds_user")
-POSTGRES_PASS = os.getenv("POSTGRES_PASSWORD", "StrongPass123!")
+POSTGRES_PASS = os.environ["POSTGRES_PASSWORD"]
 
 ALL_TABLES = [
     "store_sales", "store_returns", "catalog_sales", "catalog_returns",

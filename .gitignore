@@ -54,3 +54,13 @@ htmlcov/
 *.pem
 *.key
 azure_credentials.json
+
+*.bak-*
+.env.local
+.env
+__pycache__/
+*.pyc
+/test_*.py
+req.json
+test_req.json
+.claude/

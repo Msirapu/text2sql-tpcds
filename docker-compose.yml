@@ -83,7 +83,7 @@ services:
     environment:
       POSTGRES_DB: langfuse
       POSTGRES_USER: langfuse_user
-      POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-langfuse_secret}
+      POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:?Set LANGFUSE_POSTGRES_PASSWORD}
     volumes:
       - langfuse_data:/var/lib/postgresql/data
     networks:
@@ -105,11 +105,11 @@ services:
     ports:
       - "3000:3000"
     environment:
-      DATABASE_URL: postgresql://langfuse_user:${LANGFUSE_POSTGRES_PASSWORD:-langfuse_secret}@langfuse_postgres:5432/langfuse
-      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-your_nextauth_secret_min_32_chars}
+      DATABASE_URL: postgresql://langfuse_user:${LANGFUSE_POSTGRES_PASSWORD:?Set LANGFUSE_POSTGRES_PASSWORD}@langfuse_postgres:5432/langfuse
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?Set LANGFUSE_NEXTAUTH_SECRET}
       NEXTAUTH_URL: http://localhost:3000
       LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "true"
-      SALT: ${LANGFUSE_SALT:-your_salt_here}
+      SALT: ${LANGFUSE_SALT:?Set LANGFUSE_SALT}
     networks:
       - text2sql_network
 

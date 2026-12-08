@@ -1,10 +1,10 @@
-﻿import duckdb, psycopg2, io, time
+﻿import duckdb, psycopg2, io, time, os
 
 PG_HOST = 'postgres'
 PG_PORT = 5432
 PG_DB   = 'tpcds'
 PG_USER = 'tpcds_user'
-PG_PASS = 'StrongPass123x'
+PG_PASS = os.environ["POSTGRES_PASSWORD"]
 
 TABLES = [
     'date_dim', 'time_dim', 'income_band', 'reason',
